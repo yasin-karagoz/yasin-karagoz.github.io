@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A game day in CI: Argo CD said Healthy for the whole outage · Yasin Karagoz</title>
+  <meta name="description" content="A scripted game day pushes a bad commit, waits for the SLO page and reverts in Git, on every push. The run: 2m41s to page, 8s to recover, and Argo CD green throughout. Plus the first version, which broke nothing.">
+  <meta property="og:title" content="A game day in CI: Argo CD said Healthy for the whole outage">
+  <meta property="og:description" content="A scripted game day pushes a bad commit, waits for the SLO page and reverts in Git, on every push. The run: 2m41s to page, 8s to recover, and Argo CD green throughout. Plus the first version, which broke nothing.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://yasin-karagoz.github.io/writing/gameday-in-ci.html">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="stylesheet" href="../assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">yasin<span>.</span>karagoz</a>
+      <nav aria-label="Site">
+        <a href="../#work">Open source</a>
+        <a href="./">Writing</a>
+        <a href="../#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="post">
+      <p class="eyebrow"><a href="./">Writing</a></p>
+      <h1>A game day in CI: Argo CD said Healthy for the whole outage</h1>
+      <p class="meta">2026-12-16 · 5 min read · SRE · GitOps · Observability</p>
+      <p>Alerts that have never fired are a guess. Rollback paths that have never been used are a hope. A game day tests both by breaking something on purpose. They're usually a calendar event a few times a year, so I wanted to see how far I could push the idea: a game day that runs in CI on every push.</p>
+      <p>This post covers how it works, what the real run looked like, and the first version, which failed in an instructive way.</p>
+
+      <h2>The setup</h2>
+      <p>The lab has three release channels (lab, dev, prod), deployed by Argo CD from Git. Monitoring is SLO-based:</p>
+      <ul>
+        <li>A blackbox exporter sends a synthetic HTTPS request to each channel every 15 seconds, through the ingress controller, with the channel's Host header. A check passes only on a 200 <em>and</em> a body that names the right channel.</li>
+        <li>The objective is 99% of checks succeeding, so the error budget is 1%.</li>
+        <li>The page is a multiwindow burn-rate alert, as in the Google SRE Workbook: the error ratio over 5 minutes <em>and</em> over 1 hour must both be above 14.4× the budget for 2 minutes. The long window keeps blips from paging. The short window lets the alert resolve soon after the fix.</li>
+      </ul>
+      <p>The alert rules have unit tests (<code>promtool test rules</code>). One test case proves that a real outage pages, and another proves that a one-minute blip does not. Unit tests prove the logic, though, not the system. That is what the game day is for.</p>
+
+      <h2>The game day script</h2>
+      <p>The CI job pushes a temporary branch, brings the whole lab up on Kind with Argo CD following that branch, and runs <code>make gameday</code>:</p>
+      <ol>
+        <li><strong>Preflight:</strong> every channel serves 200, every check passes in Prometheus, no page active.</li>
+        <li><strong>Inject:</strong> commit a bad change in a temporary git worktree and push it to the branch Argo CD follows.</li>
+        <li><strong>Detect:</strong> poll what users see, what Prometheus sees and the alert state until the page fires.</li>
+        <li><strong>Mitigate:</strong> <code>git revert</code>, push, wait for Argo CD to sync.</li>
+        <li><strong>Recover:</strong> wait for 200s, then for the page to resolve.</li>
+        <li><strong>Report:</strong> write the timeline to the job summary.</li>
+      </ol>
+      <p>The script never touches the working copy. If it stops halfway, a trap pushes the revert anyway, and the job deletes the temporary branch at the end.</p>
+
+      <h2>The fault</h2>
+      <p>A plausible one-line change: rename the app's port to <code>web</code> in the Service, but not in the Deployment.</p>
+<pre><code> # charts/channel-app/templates/app.yaml (Service)
+-    - {name: http, port: 80, targetPort: http}
++    - {name: web, port: 80, targetPort: web}</code></pre>
+      <p>The pods stay ready, because their readiness probe uses the container port, which is still called <code>http</code>. The objects are valid, so Argo CD applies them without complaint. But the Service's <code>targetPort</code> now names a port no container has. The Service has no endpoints, and every request through the Ingress fails.</p>
+
+      <h2>What happened</h2>
+      <table>
+        <thead><tr><th>Time (UTC)</th><th>Event</th></tr></thead>
+        <tbody>
+          <tr><td>15:42:04</td><td>Bad commit pushed</td></tr>
+          <tr><td>15:42:10</td><td>Argo CD synced it to every channel and reports all three <strong>Synced/Healthy</strong>. Users get 503 on all three.</td></tr>
+          <tr><td>15:42:20</td><td>Prometheus records failed checks</td></tr>
+          <tr><td>15:42:50</td><td>Page pending</td></tr>
+          <tr><td>15:44:51</td><td>Page firing for dev, lab and prod. Argo CD still reports Synced/Healthy.</td></tr>
+          <tr><td>15:44:53</td><td><code>git revert</code> pushed</td></tr>
+          <tr><td>15:44:59</td><td>Users get 200 again</td></tr>
+          <tr><td>15:49:50</td><td>Page resolved</td></tr>
+        </tbody>
+      </table>
+      <p>2 minutes 41 seconds from sync to page, 8 seconds from page to recovery (the script reverts immediately; a human would not), and 2 minutes 49 seconds of total impact.</p>
+      <p>A caveat on that 2:41: the lab was minutes old, so the 1-hour window had little good history and crossed the threshold almost immediately. With a full hour of good history, a total outage needs about 9 minutes of failures before the 1-hour error ratio passes 14.4%, so the page would come after about 11 minutes. That is the price of the long window, and the usual reason to add a request-based SLI with more data behind it.</p>
+
+      <h2>Three things it showed</h2>
+      <p><strong>1. Deploy health is not user health.</strong> Argo CD was green for the entire outage, and that's correct: it reports whether the cluster matches Git and whether resources look healthy. Nothing in that model checks that a Service has endpoints. Only a check from the user's side caught this.</p>
+      <p><strong>2. Shared charts skip promotion.</strong> The channels pin image versions, and promoting a version is a one-line pull request. But all three channels render the same chart from the same revision, so a chart change hit prod at the same moment as lab. The follow-up is to pin each channel's chart revision too, so chart changes are promoted like versions.</p>
+      <p><strong>3. Revert first, debug later.</strong> With GitOps the rollback is an ordinary commit, applied by the same path as the change that caused the problem. The 8-second recovery is the script's speed, but the shape of the fix is the one I'd want at 3 a.m.</p>
+
+      <h2>The version that broke nothing</h2>
+      <p>The first version of the fault renamed only the port's <em>name</em> and kept <code>targetPort: http</code>. I expected 503s. CI ran for 20 minutes, the page never fired, and the job failed.</p>
+      <p>The alerting was right: almost nothing had broken. The script saw a single 503 on one channel while the change rolled out, and after that the synthetic checks never failed once. ingress-nginx resolves an Ingress backend port by matching the Service port's number, its name <em>or its targetPort</em>, so <code>port: {name: http}</code> still found a match through the targetPort. The game day had tested a change that was harmless on this controller, which taught me two things:</p>
+      <ul>
+        <li><strong>A game day has to prove its fault breaks something.</strong> The script now stops after 5 minutes with no user-visible errors and says so, instead of waiting 20 minutes for a page that should never fire.</li>
+        <li><strong>The first version only passed because of an ingress-nginx implementation detail.</strong> A different controller, or the same change made slightly differently, would have been an outage. Checking that Service and Deployment ports agree belongs in CI, before anything reaches a cluster.</li>
+      </ul>
+
+      <p>The full postmortem, with action items, is in the <a href="https://github.com/yasin-karagoz/devops-local-lab/blob/main/docs/postmortems/2026-12-16-service-port-rename.md">lab repo</a>, next to the <a href="https://github.com/yasin-karagoz/devops-local-lab/blob/main/docs/game-day.md">game day guide</a> and the <a href="https://github.com/yasin-karagoz/devops-local-lab/blob/main/docs/observability.md">SLO design</a>.</p>
+      <p class="post-end"><a href="./">← All writing</a></p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">Built as a plain static page: no trackers, no frameworks. Source on <a href="https://github.com/yasin-karagoz/yasin-karagoz.github.io">GitHub</a>.</div>
+  </footer>
+</body>
+</html>

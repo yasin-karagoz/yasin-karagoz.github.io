@@ -168,7 +168,7 @@ ul { margin: 0; }
 .post h3 { font-size: 18px; margin: 28px 0 10px; }
 .post p, .post li { font-size: 17px; line-height: 1.75; }
 .post p { margin: 0 0 18px; }
-.post ul { padding-left: 22px; margin: 0 0 18px; }
+.post ul, .post ol { padding-left: 22px; margin: 0 0 18px; }
 .post li { margin-bottom: 6px; }
 .post code { font-family: var(--mono); font-size: 0.86em; }
 .post :not(pre) > code { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }

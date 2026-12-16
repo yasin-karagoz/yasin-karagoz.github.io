@@ -114,29 +114,36 @@
             <li><b>Foundation:</b> Kind cluster and local registry with Terraform, wrapper Helm charts with locked versions, cert-manager with a local CA, Argo CD, and Prometheus with Grafana</li>
             <li><b>Ingress migration:</b> ingress-nginx to Traefik side by side, with cutover <em>and rollback</em> rehearsed in CI, an annotation inventory and a runbook</li>
             <li><b>Ingress vs Gateway API:</b> the same app exposed both ways (canary, header routing, filters, redirects), with a written decision guide</li>
-            <li><b>Next:</b> GitOps handoff to Argo CD, supply-chain signing and policy, an Istio ambient mesh, and Go operators</li>
+            <li><b>GitOps:</b> Terraform bootstraps only Argo CD; an app of apps and an <code>ApplicationSet</code> take over, with lab, dev and prod release channels pinned to different versions</li>
+            <li><b>Supply chain:</b> Kyverno admission that only accepts images with a valid keyless (Sigstore) signature from a trusted publisher, pins them to a digest, and enforces tag, resource and non-root rules</li>
+            <li><b>Service mesh:</b> Istio ambient mode with strict mTLS, a waypoint proxy for L7 authorization, header and weighted routing with the Gateway API, and timeouts, all asserted in CI</li>
           </ul>
-          <p class="stack">Terraform · Kind · Helm · Traefik · Gateway API · cert-manager · Argo CD · Prometheus · GitHub Actions</p>
+          <p class="stack">Terraform · Kind · Helm · Argo CD · Traefik · Gateway API · Kyverno · Istio · cert-manager · Prometheus · GitHub Actions</p>
         </article>
 
         <div class="cards two">
+          <article class="card">
+            <h3><a href="https://github.com/yasin-karagoz/podfit">podfit</a></h3>
+            <p>A Kubernetes controller in Go that recommends CPU and memory requests from Prometheus usage history. It reports confidence and guards against OOM kills and CPU throttling. It recommends and never applies.</p>
+            <p class="stack">Go · controller-runtime · CRDs · Prometheus · Helm</p>
+          </article>
+          <article class="card">
+            <h3><a href="https://github.com/yasin-karagoz/github-actions">github-actions</a></h3>
+            <p>Reusable workflows for Terraform, Helm, Go, container images and Kind tests. Images are scanned and get an SBOM before they can be pushed, then are signed keylessly with cosign. Actions are pinned to commit SHAs.</p>
+            <p class="stack">GitHub Actions · Trivy · Syft · cosign · kubeconform</p>
+          </article>
+          <article class="card">
+            <h3><a href="https://github.com/yasin-karagoz/terraform-google-github-wif">terraform-google-github-wif</a></h3>
+            <p>Keyless access from GitHub Actions to Google Cloud with Workload Identity Federation. Onboarding a repository is one map entry, and deploy access can be limited to specific branches. Tested against a mocked provider.</p>
+            <p class="stack">Terraform · GCP IAM · OIDC</p>
+          </article>
           <article class="card">
             <h3><a href="https://github.com/yasin-karagoz/terraform-infrastructure-examples">terraform-infrastructure-examples</a></h3>
             <p>Standalone Terraform examples: an app stack on Docker Desktop Kubernetes, and a private GKE cluster with VPC, IAM, two node pools and Cloud NAT.</p>
             <p class="stack">Terraform · GKE · Kubernetes</p>
           </article>
-          <article class="card">
-            <h3>Planned for the lab</h3>
-            <p>Public versions of problems I work on, written from scratch:</p>
-            <ul class="plain">
-              <li>Resource right-sizing controller (Go, CRDs)</li>
-              <li>Workload Identity Federation onboarding with Terraform</li>
-              <li>Multi-cluster GitOps with release channels</li>
-              <li>Supply-chain signing and admission policy</li>
-            </ul>
-            <p class="muted">These are on the roadmap and not built yet.</p>
-          </article>
         </div>
+        <p class="muted">Next on the roadmap, not built yet: a self-service database operator in Go.</p>
       </div>
     </section>
 

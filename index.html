@@ -128,6 +128,11 @@
             <p class="stack">Go · controller-runtime · CRDs · Prometheus · Helm</p>
           </article>
           <article class="card">
+            <h3><a href="https://github.com/yasin-karagoz/db-claim-operator">db-claim-operator</a></h3>
+            <p>Self-service PostgreSQL. Teams write a short claim; the operator provisions it with CloudNativePG from a class the platform team defines, pins the version, enforces storage limits and writes a ready-to-use connection Secret.</p>
+            <p class="stack">Go · CRDs · CEL validation · CloudNativePG · envtest</p>
+          </article>
+          <article class="card">
             <h3><a href="https://github.com/yasin-karagoz/github-actions">github-actions</a></h3>
             <p>Reusable workflows for Terraform, Helm, Go, container images and Kind tests. Images are scanned and get an SBOM before they can be pushed, then are signed keylessly with cosign. Actions are pinned to commit SHAs.</p>
             <p class="stack">GitHub Actions · Trivy · Syft · cosign · kubeconform</p>
@@ -137,13 +142,8 @@
             <p>Keyless access from GitHub Actions to Google Cloud with Workload Identity Federation. Onboarding a repository is one map entry, and deploy access can be limited to specific branches. Tested against a mocked provider.</p>
             <p class="stack">Terraform · GCP IAM · OIDC</p>
           </article>
-          <article class="card">
-            <h3><a href="https://github.com/yasin-karagoz/terraform-infrastructure-examples">terraform-infrastructure-examples</a></h3>
-            <p>Standalone Terraform examples: an app stack on Docker Desktop Kubernetes, and a private GKE cluster with VPC, IAM, two node pools and Cloud NAT.</p>
-            <p class="stack">Terraform · GKE · Kubernetes</p>
-          </article>
         </div>
-        <p class="muted">Next on the roadmap, not built yet: a self-service database operator in Go.</p>
+        <p class="muted">Also: <a href="https://github.com/yasin-karagoz/terraform-infrastructure-examples">terraform-infrastructure-examples</a>, standalone Terraform for Docker Desktop Kubernetes and a private GKE cluster.</p>
       </div>
     </section>
 

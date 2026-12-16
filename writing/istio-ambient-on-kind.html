@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two failures CI caught running Istio ambient on Kind · Yasin Karagoz</title>
+  <meta name="description" content="Istio ambient mode failed twice in CI before it went green: an autoscaler that could never read metrics, and ztunnel running out of inotify instances. What each failure looked like, and the fix.">
+  <meta property="og:title" content="Two failures CI caught running Istio ambient on Kind">
+  <meta property="og:description" content="Istio ambient mode failed twice in CI before it went green: an autoscaler that could never read metrics, and ztunnel running out of inotify instances. What each failure looked like, and the fix.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://yasin-karagoz.github.io/writing/istio-ambient-on-kind.html">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="stylesheet" href="../assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">yasin<span>.</span>karagoz</a>
+      <nav aria-label="Site">
+        <a href="../#work">Open source</a>
+        <a href="./">Writing</a>
+        <a href="../#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="post">
+      <p class="eyebrow"><a href="./">Writing</a></p>
+      <h1>Two failures CI caught running Istio ambient on Kind</h1>
+      <p class="meta">2026-12-16 · 3 min read · Istio · Kubernetes · CI</p>
+      <p>I added Istio 1.30 in ambient mode to my platform lab: ztunnel on every node for mTLS, a waypoint proxy for L7 policy, and HTTPRoutes for in-mesh canaries. Argo CD installs it from Git like everything else, and a CI job builds the cluster, installs the mesh and tests it: mTLS on, plaintext refused, a forbidden method denied, a timeout enforced, traffic split by weight.</p>
+      <p>The first two CI runs failed, each for a different reason, and neither one was in the mesh configuration. Both are the kind of thing that breaks platform rollouts in real clusters too, so they are worth writing down.</p>
+
+      <h2>Failure 1: istiod is "Degraded", but it is running fine</h2>
+      <p>The smoke test waits for every Argo CD application to be Synced and Healthy. It stopped at:</p>
+<pre><code>✘ Argo CD app istiod is 'Synced/Degraded', expected Synced/Healthy</code></pre>
+      <p>istiod itself was up and serving config. Argo CD's event said why it was unhappy:</p>
+<pre><code>Updated health status: Progressing -&gt; Degraded
+  (Caused by autoscaling/HorizontalPodAutoscaler:istio-system/istiod)</code></pre>
+      <p>And the HPA's own event:</p>
+<pre><code>FailedGetResourceMetric  horizontalpodautoscaler/istiod
+  failed to get cpu utilization: unable to get metrics for resource cpu:
+  unable to fetch metrics from resource metrics API: the server could not
+  find the requested resource (get pods.metrics.k8s.io)</code></pre>
+      <p>The istiod chart creates a HorizontalPodAutoscaler by default. Kind has no metrics-server, so the HPA can never read CPU. Argo CD treats an HPA that cannot compute its metrics as Degraded, and an app is only as healthy as its least healthy resource. One object that does nothing useful in this environment turned the whole app red.</p>
+      <p>The fix is one value, with the reason next to it:</p>
+<pre><code># charts/istiod/values.yaml
+istiod:
+  pilot:
+    # Kind has no metrics-server, so an HPA can never read CPU and Argo CD
+    # reports it (and the whole istiod app) as Degraded.
+    autoscaleEnabled: false
+    replicaCount: 1</code></pre>
+      <p><strong>The lesson:</strong> chart defaults assume a cluster. When you install a chart into an environment that lacks something (metrics-server, a storage class, a load balancer), the leftover objects do not fail loudly at install time. They show up later as a health status that is technically correct and misleading. Health checks that roll up to the app level are what surfaced it.</p>
+
+      <h2>Failure 2: "Too many open files"</h2>
+      <p>With the HPA gone, the next run failed somewhere else. This time the app reported as Degraded was <code>mesh-demo</code>, the test workloads, not Istio:</p>
+<pre><code>Updated health status: Progressing -&gt; Degraded
+  (Caused by apps/Deployment:mesh-demo/backend-v1, apps/Deployment:mesh-demo/backend-v2,
+   apps/Deployment:mesh-demo/client and 1 more)</code></pre>
+      <p>The diagnostics step showed the real problem one layer down: every ztunnel and istio-cni pod was in CrashLoopBackOff. ztunnel's log ended with:</p>
+<pre><code>Error: failed to create CSR: invalid root certificate: failed to create root
+cert watcher: Too many open files (os error 24)</code></pre>
+      <p>"Too many open files" here is not about file descriptors. ztunnel and istio-cni watch certificate files with inotify, and inotify has a per-user limit on <em>instances</em>. Kind runs every node as a container on the same host, under the same user, so all of the nodes' watchers come out of one host budget. GitHub's runners use the common default of 128 instances, and three nodes' worth of kubelet, containerd and Istio agents used it up. Without its certificate watcher, ztunnel cannot start. Without ztunnel, pods in an ambient namespace cannot get networking, so the application Deployments never become ready. That last part is the symptom Argo CD reported.</p>
+      <p>The fix is a host setting, applied in CI before the cluster is created and documented for anyone running the lab on Linux:</p>
+<pre><code>sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=524288</code></pre>
+      <p><strong>The lesson:</strong> the reported failure was two layers above the cause. The test told me the app pods were not ready, Argo CD pointed at the Deployments, and only the node-agent logs named the real problem. That is why the CI job dumps pods in every namespace and the logs of istiod, ztunnel and the waypoint on failure: when a mesh breaks, the useful evidence is almost never in the namespace that looks broken.</p>
+
+      <h2>Why this was worth a CI job</h2>
+      <p>Both failures depend on the environment, not on the mesh configuration, so no amount of linting or reviewing the YAML would have caught them. They only show up when a real cluster is built on a real host and something checks the result. Building the whole cluster from scratch in CI on every push is slower than linting, but it is the check that catches chart defaults and host limits before the next person running the lab does.</p>
+      <p>The mesh setup, the tests and the fixes are in <a href="https://github.com/yasin-karagoz/devops-local-lab/blob/main/docs/service-mesh.md">devops-local-lab</a>.</p>
+      <p class="post-end"><a href="./">← All writing</a></p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">Built as a plain static page: no trackers, no frameworks. Source on <a href="https://github.com/yasin-karagoz/yasin-karagoz.github.io">GitHub</a>.</div>
+  </footer>
+</body>
+</html>

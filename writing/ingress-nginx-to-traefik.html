@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moving off ingress-nginx without touching a single Ingress · Yasin Karagoz</title>
+  <meta name="description" content="A reversible, tested migration from the retired ingress-nginx controller to Traefik: keep the Ingress objects, run both controllers side by side, and rehearse the rollback in CI.">
+  <meta property="og:title" content="Moving off ingress-nginx without touching a single Ingress">
+  <meta property="og:description" content="A reversible, tested migration from the retired ingress-nginx controller to Traefik: keep the Ingress objects, run both controllers side by side, and rehearse the rollback in CI.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://yasin-karagoz.github.io/writing/ingress-nginx-to-traefik.html">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="stylesheet" href="../assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">yasin<span>.</span>karagoz</a>
+      <nav aria-label="Site">
+        <a href="../#work">Open source</a>
+        <a href="./">Writing</a>
+        <a href="../#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="post">
+      <p class="eyebrow"><a href="./">Writing</a></p>
+      <h1>Moving off ingress-nginx without touching a single Ingress</h1>
+      <p class="meta">2026-12-16 · 4 min read · Kubernetes · Ingress · Migration</p>
+      <p>ingress-nginx is retired upstream. Its last release was in March 2026, so it no longer gets security fixes, and it sits in front of a large share of the world's Kubernetes clusters. Most platform teams have to replace it.</p>
+      <p>Installing another controller is the easy part. The hard part is moving live traffic without breaking the Ingresses, annotations and TLS that application teams depend on, and without asking every team to rewrite their manifests on the same day. I built the migration as a lab that anyone can run, and CI runs the whole thing, rollback included, on every push. This post covers the design choices that make it safe.</p>
+
+      <h2>The rule: the Ingress objects never change</h2>
+      <p>Traefik has an ingress-nginx compatibility provider. It serves Ingresses with <code>ingressClassName: nginx</code> as they are, and translates the common <code>nginx.ingress.kubernetes.io/*</code> annotations. So the migration is a controller swap only. Teams do nothing until the swap is done and verified, and then they can move to native Traefik configuration, or to the Gateway API, one team at a time.</p>
+      <p>That only works if three other things hold.</p>
+
+      <h2>1. Take the IngressClass away from the controller</h2>
+      <p>By default the ingress-nginx Helm chart creates the <code>nginx</code> IngressClass. Uninstall the controller and the class goes with it. Every Ingress that points at the class then stops being served, <em>including by Traefik</em>, which only serves classes that exist with the <code>k8s.io/ingress-nginx</code> controller value.</p>
+      <p>So the class moves into its own release, and ingress-nginx is told not to create it:</p>
+<pre><code># charts/nginx-ingress/values.yaml
+ingress-nginx:
+  controller:
+    ingressClassResource:
+      enabled: false</code></pre>
+      <p>Now controllers can come and go while the class and every Ingress stay in place. I'd do this on any cluster, migration or not: a controller chart should never own an object you intend to keep.</p>
+
+      <h2>2. A second lane for the new controller</h2>
+      <p>On Kind, host ports 80 and 443 go to the current controller. The lab also maps 8080 and 8443, so Traefik can serve the same hosts on a second lane while ingress-nginx keeps the real traffic. In a cloud environment the same idea is a second load balancer with a test DNS name.</p>
+      <p>The whole migration is then one switch with three states:</p>
+<pre><code>make ingress MODE=nginx     # only ingress-nginx
+make ingress MODE=both      # side by side: nginx on 443, Traefik on 8443
+make ingress MODE=traefik   # cut over: Traefik on 443, ingress-nginx removed
+make ingress MODE=both      # rollback</code></pre>
+      <p>Terraform turns the mode into which Helm releases exist and which ports Traefik binds. The two releases deliberately do not depend on each other, so the cutover removes ingress-nginx and moves Traefik to 443 in one apply.</p>
+
+      <h2>3. Know what will not translate, before you switch</h2>
+      <p>The compatibility provider covers a lot, but not everything. Before the side-by-side phase, an inventory script lists every Ingress and its nginx annotations, and marks each one:</p>
+      <table>
+        <thead><tr><th>Mark</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>(none)</td><td>Supported</td></tr>
+          <tr><td><code>[review]</code></td><td>Supported but behaves differently: auth, CORS, affinity, retries, rate limits, regex, rewrites, snippets</td></tr>
+          <tr><td><code>[UNSUPPORTED]</code></td><td>Ignored by Traefik: redesign before cutover</td></tr>
+        </tbody>
+      </table>
+      <p>It exits non-zero when something is unsupported, so it can gate a pipeline. The differences worth testing are subtle ones: Traefik's rate limiter is a token bucket, so it is a little more lenient under bursts. Traefik keeps trailing slashes, while NGINX removes them by default. And forward auth forwards the original request instead of making a sub-request.</p>
+
+      <h2>4. Test every host through every controller that should serve it</h2>
+      <p>The smoke test knows the current mode. In <code>both</code> mode it checks every hostname on 443 through ingress-nginx <em>and</em> on 8443 through Traefik, with TLS verified against the lab's own certificate authority. It also checks a canary Ingress (weighted with nginx annotations) through both, to prove the annotation translation actually routes traffic the same way.</p>
+      <p>CI runs the full sequence on every push: start on nginx, inventory, both, cut over to Traefik, roll back to both, with the smoke test after every controller change. Every migration step, including the rollback, gets exercised regularly instead of on the day it is needed.</p>
+
+      <h2>What I'd do differently in production</h2>
+      <ul>
+        <li><strong>Shift traffic gradually.</strong> The lab switches all at once. In production I'd use weighted DNS or move load balancer targets one at a time, and watch error rate and latency per controller between steps.</li>
+        <li><strong>Compare global settings, not only annotations.</strong> The ingress-nginx ConfigMap holds cluster-wide behaviour (request buffering, the HTTPS redirect for TLS Ingresses, body size limits) that has no annotation to inventory.</li>
+        <li><strong>Plan the second move.</strong> The compatibility provider is a bridge. The destination is native Traefik configuration or the Gateway API, migrated team by team once the risky part is over.</li>
+      </ul>
+
+      <p>The runbook, the inventory script and the CI job are in <a href="https://github.com/yasin-karagoz/devops-local-lab/blob/main/docs/ingress-migration.md">devops-local-lab</a>.</p>
+      <p class="post-end"><a href="./">← All writing</a></p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">Built as a plain static page: no trackers, no frameworks. Source on <a href="https://github.com/yasin-karagoz/yasin-karagoz.github.io">GitHub</a>.</div>
+  </footer>
+</body>
+</html>

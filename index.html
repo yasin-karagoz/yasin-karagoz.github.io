@@ -22,6 +22,7 @@
       <nav aria-label="Sections">
         <a href="#impact">Impact</a>
         <a href="#work">Open source</a>
+        <a href="#writing">Writing</a>
         <a href="#experience">Experience</a>
         <a href="#skills">Skills</a>
         <a href="#contact">Contact</a>
@@ -153,9 +154,24 @@
     </section>
 
     <!-- Experience -->
+    <!-- Writing -->
+    <section id="writing" class="section">
+      <div class="wrap">
+        <h2 class="section-title"><span>03</span> Writing</h2>
+        <p class="section-lede">Problems I hit building these projects, and what I changed because of them.</p>
+        <ul class="posts">
+          <li><span class="when">2026-12-16</span><br><a href="writing/self-service-postgres-rfc.html">RFC: self-service PostgreSQL with a claim and a class</a><p>A design doc for db-claim-operator: a five-line DatabaseClaim for application teams, a DatabaseClass for the platform team, and CloudNativePG underneath. Goals, the API, alternatives considered and the trade-offs.</p></li>
+          <li><span class="when">2026-12-16</span><br><a href="writing/omitempty-crd-defaults.html">The omitempty bug that skipped my CRD defaults</a><p>A metav1.Duration field tagged omitempty is never omitted, so Go clients send &quot;0s&quot; and the API server never applies the CRD default. Unit tests with a fake client cannot see it; one envtest assertion did.</p></li>
+          <li><span class="when">2026-12-16</span><br><a href="writing/istio-ambient-on-kind.html">Two failures CI caught running Istio ambient on Kind</a><p>Istio ambient mode failed twice in CI before it went green: an autoscaler that could never read metrics, and ztunnel running out of inotify instances. What each failure looked like, and the fix.</p></li>
+          <li><span class="when">2026-12-16</span><br><a href="writing/ingress-nginx-to-traefik.html">Moving off ingress-nginx without touching a single Ingress</a><p>A reversible, tested migration from the retired ingress-nginx controller to Traefik: keep the Ingress objects, run both controllers side by side, and rehearse the rollback in CI.</p></li>
+        </ul>
+        <p class="muted"><a href="writing/">All writing →</a></p>
+      </div>
+    </section>
+
     <section id="experience" class="section">
       <div class="wrap">
-        <h2 class="section-title"><span>03</span> Experience</h2>
+        <h2 class="section-title"><span>04</span> Experience</h2>
         <ol class="timeline">
           <li>
             <div class="when">Dec 2025 – present</div>
@@ -192,7 +208,7 @@
     <!-- Skills -->
     <section id="skills" class="section">
       <div class="wrap">
-        <h2 class="section-title"><span>04</span> Skills</h2>
+        <h2 class="section-title"><span>05</span> Skills</h2>
         <dl class="skills">
           <div><dt>Cloud</dt><dd>GCP, AWS</dd></div>
           <div><dt>Containers &amp; platform</dt><dd>Kubernetes (GKE, EKS), Docker, Helm, Istio, Rancher, Config Connector, custom operators (Go, CRDs)</dd></div>
@@ -231,7 +247,7 @@
     <!-- Contact -->
     <section id="contact" class="section contact">
       <div class="wrap">
-        <h2 class="section-title"><span>05</span> Contact</h2>
+        <h2 class="section-title"><span>06</span> Contact</h2>
         <p class="section-lede">Based in Boston, MA. The best way to reach me is email or LinkedIn.</p>
         <div class="cta">
           <a class="btn btn-primary" href="mailto:eng.yasinkaragoz@gmail.com">eng.yasinkaragoz@gmail.com</a>

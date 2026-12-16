@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RFC: self-service PostgreSQL with a claim and a class · Yasin Karagoz</title>
+  <meta name="description" content="A design doc for db-claim-operator: a five-line DatabaseClaim for application teams, a DatabaseClass for the platform team, and CloudNativePG underneath. Goals, the API, alternatives considered and the trade-offs.">
+  <meta property="og:title" content="RFC: self-service PostgreSQL with a claim and a class">
+  <meta property="og:description" content="A design doc for db-claim-operator: a five-line DatabaseClaim for application teams, a DatabaseClass for the platform team, and CloudNativePG underneath. Goals, the API, alternatives considered and the trade-offs.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://yasin-karagoz.github.io/writing/self-service-postgres-rfc.html">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="stylesheet" href="../assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">yasin<span>.</span>karagoz</a>
+      <nav aria-label="Site">
+        <a href="../#work">Open source</a>
+        <a href="./">Writing</a>
+        <a href="../#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="post">
+      <p class="eyebrow"><a href="./">Writing</a></p>
+      <h1>RFC: self-service PostgreSQL with a claim and a class</h1>
+      <p class="meta">2026-12-16 · 4 min read · Design doc · Kubernetes operators · PostgreSQL</p>
+      <blockquote>This is the design doc behind <a href="https://github.com/yasin-karagoz/db-claim-operator">db-claim-operator</a>, written as an RFC. It's a learning project built from scratch, so the "teams" are hypothetical, but the trade-offs are the real ones.</blockquote>
+
+      <h2>Context</h2>
+      <p>Application teams need a database quickly. The platform team needs every database to be configured the same way, sized within limits, and still running and understood after the team that asked for it has moved on.</p>
+      <p>Giving teams direct access to a database operator's resources (here, CloudNativePG's <code>Cluster</code>) meets the first need and fails the second. The <code>Cluster</code> spec has well over a hundred fields, every team makes different choices, and every operator upgrade becomes a change that every team has to understand.</p>
+
+      <h2>Goals and non-goals</h2>
+      <p><strong>Goals</strong></p>
+      <ul>
+        <li>An application team gets a working PostgreSQL database and a ready-to-use connection Secret from a short manifest, with no ticket.</li>
+        <li>The platform team decides sizes, versions, high availability and <code>postgresql.conf</code>, in one place, and changes roll out to every database of a class.</li>
+        <li>Unsafe changes (a major-version change, shrinking storage, going over a size limit) are refused, and the reason is visible on the claim.</li>
+        <li>Deleting a claim never deletes data by surprise.</li>
+      </ul>
+      <p><strong>Non-goals</strong>: replication, failover, backups and credential rotation. CloudNativePG already does these well. Major-version upgrades are out of scope for v1.</p>
+
+      <h2>Proposal: a claim and a class</h2>
+      <p>The same split Kubernetes uses for storage (PersistentVolumeClaim and StorageClass):</p>
+      <table>
+        <thead><tr><th>Who</th><th>Writes</th><th>Decides</th></tr></thead>
+        <tbody>
+          <tr><td>Application team</td><td><code>DatabaseClaim</code> (namespaced)</td><td>Class, database and owner names, storage within the class limit, what happens on delete</td></tr>
+          <tr><td>Platform team</td><td><code>DatabaseClass</code> (cluster-scoped)</td><td>Instances, versions offered, storage size and ceiling, CPU and memory, parameters</td></tr>
+          <tr><td>CloudNativePG</td><td></td><td>Running PostgreSQL: replication, failover, TLS, credentials</td></tr>
+          <tr><td>The operator</td><td>The <code>Cluster</code> and a connection Secret</td><td>Translating a claim into the above, and keeping it there</td></tr>
+        </tbody>
+      </table>
+      <p>What an application team writes:</p>
+<pre><code>apiVersion: db.yasin-karagoz.github.io/v1alpha1
+kind: DatabaseClaim
+metadata:
+  name: orders
+  namespace: shop
+spec:
+  databaseName: orders
+  owner: orders_app
+  deletionPolicy: Retain</code></pre>
+      <p>And what they get: a <code>Ready</code> condition, and a Secret <code>orders-db</code> with <code>DATABASE_URL</code> and the standard <code>PG*</code> variables (TLS required), which works with <code>envFrom</code> as-is.</p>
+
+      <h2>Alternatives considered</h2>
+      <table>
+        <thead><tr><th>Option</th><th>Why not</th></tr></thead>
+        <tbody>
+          <tr><td>Teams write CloudNativePG <code>Cluster</code>s, with admission policy to enforce limits</td><td>Policy can forbid, but it cannot fill in defaults or offer a small, stable API. Every CloudNativePG upgrade leaks to every team.</td></tr>
+          <tr><td>A Helm chart per database</td><td>No reconciliation: a class change does not roll out, and there is no status for the team to read.</td></tr>
+          <tr><td>Crossplane composition</td><td>A good fit where Crossplane already runs. Here it would add a large dependency for a pattern that fits in one controller.</td></tr>
+          <tr><td>Write a PostgreSQL operator</td><td>CloudNativePG already solves replication well. The interesting platform problem is the interface, not the database.</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Design decisions</h2>
+      <h3>Pin what must not drift</h3>
+      <p>A claim's major version is resolved once (from the claim, or the class default), written to <code>status.version</code>, and then fixed. CEL rules in the CRD make the API server refuse a change, so a bad edit is never stored. The same goes for the class a claim was created with: if the platform team changes the default class later, existing databases do not move.</p>
+
+      <h3>Validate in two places</h3>
+      <p>Rules that only need the object itself live in the CRD (patterns, enums, immutability). That way the API server rejects them on write and <code>kubectl</code> shows the error. Rules that need other objects, such as the class's allowed versions, its storage ceiling and the current volume size, live in the controller. A violation there changes nothing on the running database. The claim reports <code>Failed</code> with a machine-readable reason (<code>StorageTooLarge</code>, <code>StorageShrink</code>, <code>VersionNotAllowed</code>).</p>
+
+      <h3>Treat CloudNativePG's objects as unstructured data</h3>
+      <p>The operator does not import CloudNativePG's Go module. It reads and patches <code>Cluster</code> objects as unstructured data and only touches the fields it owns. That means no lock-step upgrades with another project's release train, and fields someone else sets on the cluster survive. The cost is no compile-time checking of those field paths. Tests against a real API server with CloudNativePG's actual CRD, plus an end-to-end test on Kind, cover it.</p>
+
+      <h3>Do not watch Secrets</h3>
+      <p>Watching Secrets would make the operator cache every Secret in the cluster, and would need <code>list</code> and <code>watch</code> on all of them. Instead it reads the two Secrets it needs by name, without a cache. Its RBAC has no <code>list</code> or <code>watch</code> on Secrets at all. The trade-off: a deleted connection Secret is repaired at the next resync (10 minutes), not instantly. For a copy of credentials, I think that's the right trade.</p>
+
+      <h3>Make deletion explicit</h3>
+      <p>The <code>Cluster</code> is owned by the claim, so by default the garbage collector deletes the database with the claim. With <code>deletionPolicy: Retain</code>, a finalizer first removes that owner reference and annotates the cluster with the claim it came from, so it can be found, re-claimed or deleted on purpose. If a <code>Cluster</code> with the claim's name already exists and the claim does not own it, the operator refuses to adopt it (<code>ClusterConflict</code>).</p>
+
+      <h2>How it is tested</h2>
+      <ul>
+        <li>Unit tests for the resolution rules (version, class, storage).</li>
+        <li>envtest against a real kube-apiserver with the generated CRDs and CloudNativePG's CRD: CEL rules, status, finalizers, conflicts.</li>
+        <li>An end-to-end test on Kind with CloudNativePG installed. It checks that a claim becomes Ready, that psql through the generated Secret can write and read a row over TLS, that an oversized claim is refused and a version change is rejected, and that <code>Retain</code> keeps the cluster.</li>
+      </ul>
+
+      <h2>Open questions</h2>
+      <ul>
+        <li><strong>Major upgrades.</strong> CloudNativePG supports in-place major upgrades in recent versions. Exposing them safely needs an explicit, reviewable step on the claim, not a silent version bump.</li>
+        <li><strong>Backups.</strong> A class should be able to require backups to object storage. That brings credentials into the design, which v1 avoids.</li>
+        <li><strong>Quotas.</strong> Limits per namespace (how many databases, how much storage in total) belong in admission policy or a quota object, not in each claim.</li>
+      </ul>
+      <p class="post-end"><a href="./">← All writing</a></p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">Built as a plain static page: no trackers, no frameworks. Source on <a href="https://github.com/yasin-karagoz/yasin-karagoz.github.io">GitHub</a>.</div>
+  </footer>
+</body>
+</html>

@@ -100,7 +100,7 @@ ul { margin: 0; }
 .cards { display: grid; gap: 16px; }
 .cards.three { grid-template-columns: repeat(3, 1fr); }
 .cards.two { grid-template-columns: repeat(2, 1fr); margin-top: 16px; }
-.cards + .muted { margin-top: 16px; }
+.cards + .muted, .posts + .muted { margin-top: 16px; }
 .card { background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
 .card h3 { font-size: 17px; margin-bottom: 10px; }
 .card p { color: var(--text-dim); font-size: 15px; }
@@ -149,6 +149,38 @@ ul { margin: 0; }
 
 .contact { border-bottom: 0; }
 .footer { padding: 28px 0 40px; color: var(--text-dim); font-size: 13px; border-top: 1px solid var(--line); }
+
+/* Writing: list on the home page and article pages */
+.posts { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.posts li { background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px; }
+.posts a { color: var(--text); font-weight: 600; font-size: 17px; }
+.posts a:hover { color: var(--accent); }
+.posts p { color: var(--text-dim); font-size: 15px; margin: 6px 0 0; }
+.posts .when { font-family: var(--mono); font-size: 12.5px; color: var(--text-dim); }
+.post .posts { padding-left: 0; }
+.post .posts li { margin: 0; line-height: 1.6; }
+.post .posts p { font-size: 15px; line-height: 1.6; margin: 6px 0 0; }
+
+.post { max-width: 740px; margin: 0 auto; padding: 56px 24px 72px; }
+.post h1 { font-size: clamp(30px, 4.5vw, 40px); letter-spacing: -0.015em; margin-bottom: 12px; }
+.post .meta { font-family: var(--mono); font-size: 13px; color: var(--text-dim); margin-bottom: 36px; }
+.post h2 { font-size: 22px; margin: 44px 0 14px; letter-spacing: -0.01em; }
+.post h3 { font-size: 18px; margin: 28px 0 10px; }
+.post p, .post li { font-size: 17px; line-height: 1.75; }
+.post p { margin: 0 0 18px; }
+.post ul { padding-left: 22px; margin: 0 0 18px; }
+.post li { margin-bottom: 6px; }
+.post code { font-family: var(--mono); font-size: 0.86em; }
+.post :not(pre) > code { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.post pre { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; overflow-x: auto; margin: 0 0 22px; }
+.post pre code { font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.post table { width: 100%; border-collapse: collapse; margin: 0 0 22px; font-size: 15px; display: block; overflow-x: auto; }
+.post th, .post td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.post th { color: var(--text-dim); font-weight: 600; }
+.post blockquote { margin: 0 0 24px; padding: 6px 18px; border-left: 3px solid var(--accent); color: var(--text-dim); }
+.post blockquote p, .post blockquote { font-size: 15.5px; }
+.post .eyebrow a { color: var(--accent); }
+.post-end { margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); }
 
 /* Responsive */
 @media (max-width: 900px) {

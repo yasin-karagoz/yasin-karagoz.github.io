@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The omitempty bug that skipped my CRD defaults · Yasin Karagoz</title>
+  <meta name="description" content="A metav1.Duration field tagged omitempty is never omitted, so Go clients send &quot;0s&quot; and the API server never applies the CRD default. Unit tests with a fake client cannot see it; one envtest assertion did.">
+  <meta property="og:title" content="The omitempty bug that skipped my CRD defaults">
+  <meta property="og:description" content="A metav1.Duration field tagged omitempty is never omitted, so Go clients send &quot;0s&quot; and the API server never applies the CRD default. Unit tests with a fake client cannot see it; one envtest assertion did.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://yasin-karagoz.github.io/writing/omitempty-crd-defaults.html">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="stylesheet" href="../assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="../">yasin<span>.</span>karagoz</a>
+      <nav aria-label="Site">
+        <a href="../#work">Open source</a>
+        <a href="./">Writing</a>
+        <a href="../#contact">Contact</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="post">
+      <p class="eyebrow"><a href="./">Writing</a></p>
+      <h1>The omitempty bug that skipped my CRD defaults</h1>
+      <p class="meta">2026-12-16 · 3 min read · Go · Kubernetes operators · Testing</p>
+      <p>I was adding integration tests to <a href="https://github.com/yasin-karagoz/podfit">podfit</a>, a small Kubernetes controller that recommends CPU and memory requests. Its custom resource, <code>SizingPolicy</code>, has two optional durations with defaults:</p>
+<pre><code>// Window is how much usage history to analyse.
+// +kubebuilder:default="24h"
+// +optional
+Window metav1.Duration `json:"window,omitempty"`
+
+// Interval is how often the policy is evaluated.
+// +kubebuilder:default="15m"
+// +optional
+Interval metav1.Duration `json:"interval,omitempty"`</code></pre>
+      <p>That is the pattern you see in a lot of operators. The first test against a real API server failed on it:</p>
+<pre><code>p := &amp;podfitv1.SizingPolicy{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: ns}}
+c.Create(ctx, p)
+// p.Spec.Window.Duration should now be 24h. It was 0.</code></pre>
+
+      <h2>Why the default was skipped</h2>
+      <p>The API server applies a CRD default only when the field is <em>absent</em> from the request. The Go client never left it out.</p>
+      <p><code>metav1.Duration</code> is a struct, and <code>encoding/json</code>'s <code>omitempty</code> does not apply to structs: it only omits false, 0, nil pointers and empty strings, slices and maps. A zero <code>Duration</code> is serialised anyway, and <code>metav1.Duration</code> marshals itself as a string. So every policy created from Go was sent as:</p>
+<pre><code>{"spec": {"window": "0s", "interval": "0s", ...}}</code></pre>
+      <p>The API server saw a value, so it had nothing to default, and stored <code>0s</code>.</p>
+      <p>Two things hid the bug:</p>
+      <ul>
+        <li><strong>YAML users never hit it.</strong> A manifest applied with kubectl simply does not mention <code>window</code>, so the default works. Only Go clients (other controllers, tests, tools) send the zero value.</li>
+        <li><strong>The controller had a fallback.</strong> It treated zero as "use 24h", so behaviour looked right. But the stored object said <code>0s</code>, so anyone reading it with <code>kubectl get -o yaml</code> would see a value that does not match what the controller does.</li>
+      </ul>
+
+      <h2>The fix: omitzero</h2>
+      <p>Go 1.24 added the <code>omitzero</code> tag option. It omits a field when it equals its type's zero value, structs included (or when its <code>IsZero()</code> method returns true):</p>
+<pre><code>Window   metav1.Duration `json:"window,omitzero"`
+Interval metav1.Duration `json:"interval,omitzero"`</code></pre>
+      <p>Now an unset duration is left out of the request and the CRD default applies, for Go clients and YAML alike. The other usual fix is a pointer (<code>*metav1.Duration</code>), which works on older Go versions but puts nil checks in every caller.</p>
+
+      <h2>Why the unit tests passed</h2>
+      <p>podfit already had good coverage with controller-runtime's fake client. The fake client stores what you give it: it does not run OpenAPI defaulting, CEL validation or any other API-server behaviour. Whatever is wrong between your Go types and your CRD schema, the fake client agrees with it.</p>
+      <p><a href="https://book.kubebuilder.io/reference/envtest">envtest</a> starts a real kube-apiserver and etcd (no nodes, no kubelet) and installs your generated CRDs into them. It takes a few seconds to start, and it checks exactly the layer the fake client skips:</p>
+      <ul>
+        <li>CRD defaults are applied to objects created from Go;</li>
+        <li>validation bounds and CEL rules reject bad objects;</li>
+        <li>status writes go through the status subresource;</li>
+        <li>owner references and conditions work against the real API.</li>
+      </ul>
+      <p>The test that caught this one is a few lines: create a <code>SizingPolicy</code> with an empty spec and assert that the defaults came back on the object.</p>
+
+      <h2>Takeaways</h2>
+      <ul>
+        <li>For optional struct-typed fields with a CRD default (<code>metav1.Duration</code>, <code>metav1.Time</code>, <code>resource.Quantity</code>), use <code>omitzero</code> or a pointer, not <code>omitempty</code>.</li>
+        <li>Test the CRD with the API server, not only the reconciler with a fake client. One envtest case per default and per validation rule is cheap.</li>
+        <li>A fallback in the controller can hide a schema bug. If the controller has to repeat a default, check that the default is actually applied.</li>
+      </ul>
+      <p class="post-end"><a href="./">← All writing</a></p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">Built as a plain static page: no trackers, no frameworks. Source on <a href="https://github.com/yasin-karagoz/yasin-karagoz.github.io">GitHub</a>.</div>
+  </footer>
+</body>
+</html>
